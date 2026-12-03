@@ -31,6 +31,10 @@ Two checks, different strength:
 1. Never edit a vendored file. Change the sibling upstream, then re-sync.
 2. Re-sync: `bun run scripts/sync-vendor.ts` (full copies are regenerated; excerpts
    are diffed and must be updated by hand against the header's "Changes" note).
+   A full copy is taken only from the sibling's committed file (a work tree that
+   differs from HEAD is refused) and the header's `Commit:` line is stamped with
+   that HEAD. To vendor a specific upstream commit, point `AGW_SIBLINGS_ROOT` at a
+   directory whose sibling checkout sits at it.
 3. Every re-sync updates `PROVENANCE.lock.json` and must land as its own
    `chore(vendor): sync <name> from <repo>@<commit>` commit.
 4. The roadmap replacement for each excerpt is the sibling's published package

@@ -5,8 +5,15 @@
  * Usage: bun run scripts/sync-vendor.ts [--check]
  *   --check  verify only (no writes); exit 1 on drift. Used by provenance tests
  *            when sibling repos are present.
+ *
+ * A full-copy sync copies the sibling's COMMITTED file only (refuses a working
+ * tree that differs from HEAD) and stamps that commit into the header's
+ * `Commit:` line, so the header always names the source of the body below it.
+ * Point AGW_SIBLINGS_ROOT at a directory whose sibling checkouts sit at the
+ * commit to vendor (e.g. an unmerged upstream PR head).
  */
 
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -57,17 +64,54 @@ const ENTRIES: VendorEntry[] = [
   },
 ]
 
+interface SiblingSource {
+  /** Sibling checkout root (a git work tree). */
+  repo: string
+  /** Absolute path of the source file inside it. */
+  file: string
+}
+
 /** First repoDir that exists under siblingsRoot, else null. */
-const resolveSource = (entry: VendorEntry): string | null => {
+const resolveSource = (entry: VendorEntry): SiblingSource | null => {
   if (entry.sourcePath === null) return null
   for (const dir of entry.repoDirs) {
-    const candidate = resolve(siblingsRoot, dir, entry.sourcePath)
-    if (existsSync(candidate)) return candidate
+    const repo = resolve(siblingsRoot, dir)
+    const file = resolve(repo, entry.sourcePath)
+    if (existsSync(file)) return { repo, file }
   }
   return null
 }
 
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex")
+
+const git = (repo: string, args: readonly string[]): string =>
+  execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
+
+/**
+ * The sibling commit whose `sourcePath` is byte-identical to the file being
+ * copied, or null if the working file differs from HEAD. Vendored copies track
+ * the sibling's COMMITTED source (vendor/PROVENANCE.md): copying an uncommitted
+ * edit would stamp a commit whose file is not what was vendored.
+ */
+const committedSourceCommit = (source: SiblingSource, sourcePath: string, content: string): string | null => {
+  const commit = git(source.repo, ["rev-parse", "HEAD"]).trim()
+  const committed = git(source.repo, ["show", `${commit}:${sourcePath}`])
+  return committed === content ? commit : null
+}
+
+const COMMIT_LINE = /^( \* Commit:\s+)[0-9a-f]{7,40}$/m
+
+/**
+ * Rewrites the provenance header's `Commit:` line to the commit actually synced
+ * from, so the header never names a commit whose source differs from the body.
+ * JSON copies carry no header (empty string passes through); a TS header with
+ * no Commit line is refused (null) rather than written unprovenanced.
+ */
+export const stampCommit = (header: string, commit: string): string | null => {
+  if (header === "") return header
+  if (!COMMIT_LINE.test(header)) return null
+  return header.replace(COMMIT_LINE, `$1${commit}`)
+}
 
 /** Body below the provenance header: everything after the first comment-block close (TS files). */
 export const vendoredBody = (vendorPath: string, content: string): string => {
@@ -88,9 +132,10 @@ const lock: Record<string, string> = {}
 for (const entry of ENTRIES) {
   const vendorAbs = resolve(repoRoot, entry.vendor)
   const vendorContent = readFileSync(vendorAbs, "utf8")
-  const sourceAbs = resolveSource(entry)
+  const source = resolveSource(entry)
 
-  if (sourceAbs !== null) {
+  if (source !== null && entry.sourcePath !== null) {
+    const sourceAbs = source.file
     const sourceContent = readFileSync(sourceAbs, "utf8")
     if (entry.mode === "full") {
       const body = vendoredBody(entry.vendor, vendorContent)
@@ -98,9 +143,20 @@ for (const entry of ENTRIES) {
         if (checkOnly) {
           console.warn(`warn: ${entry.vendor} differs from sibling ${sourceAbs} — re-sync if that checkout is canonical`)
         } else {
-          const header = vendorContent.slice(0, vendorContent.length - body.length)
+          const commit = committedSourceCommit(source, entry.sourcePath, sourceContent)
+          if (commit === null) {
+            console.error(
+              `FAIL: ${sourceAbs} differs from its HEAD commit — vendor only committed source (check out a clean revision)`,
+            )
+            process.exit(1)
+          }
+          const header = stampCommit(vendorContent.slice(0, vendorContent.length - body.length), commit)
+          if (header === null) {
+            console.error(`FAIL: ${entry.vendor} provenance header has no "Commit:" line to stamp`)
+            process.exit(1)
+          }
           writeFileSync(vendorAbs, header + sourceContent)
-          console.log(`synced: ${entry.vendor} from ${sourceAbs}`)
+          console.log(`synced: ${entry.vendor} from ${sourceAbs} @ ${commit}`)
         }
       }
     } else {
