@@ -20,7 +20,7 @@ Two checks, different strength:
 
 | Vendored file | Source (repo · path · commit) | Mode |
 | --- | --- | --- |
-| `agenticmind/guard.ts` | AgenticMind · `packages/shared/src/lib/knowledge/guard.ts` · `c7b37ab` | full copy |
+| `agenticmind/guard.ts` | AgenticMind · `packages/shared/src/lib/knowledge/guard.ts` · `54c8f9b` (head of AgenticMind#137, not yet on `main`) | full copy |
 | `apl/judge.ts` | AgenticPerformance · `packages/core/src/judge/runner.ts` + `packages/core/src/ai.ts` (types) · `d88f049` | documented excerpt |
 | `apl/sampling.ts` | AgenticPerformance · `packages/core/src/eval/mining.ts` (`hashUnit`) · `d88f049` | documented excerpt |
 | `agent-assurance/protected-paths.json` | AgenticAssurance · `policy-pack/protected-paths.json` · `f6855b9` | full copy |
@@ -31,6 +31,10 @@ Two checks, different strength:
 1. Never edit a vendored file. Change the sibling upstream, then re-sync.
 2. Re-sync: `bun run scripts/sync-vendor.ts` (full copies are regenerated; excerpts
    are diffed and must be updated by hand against the header's "Changes" note).
+   A full copy is taken only from the sibling's committed file (a work tree that
+   differs from HEAD is refused) and the header's `Commit:` line is stamped with
+   that HEAD. To vendor a specific upstream commit, point `AGW_SIBLINGS_ROOT` at a
+   directory whose sibling checkout sits at it.
 3. Every re-sync updates `PROVENANCE.lock.json` and must land as its own
    `chore(vendor): sync <name> from <repo>@<commit>` commit.
 4. The roadmap replacement for each excerpt is the sibling's published package
