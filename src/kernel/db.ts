@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS gateway_keys (
   label       TEXT,
   disabled    INTEGER NOT NULL DEFAULT 0,
   throttled   INTEGER NOT NULL DEFAULT 0,
+  -- 1 = the key may declare a request's user turn a document (x-agw-input: document);
+  -- the guard then tags injection instead of blocking. Off by default (ADR-0005).
+  document_input INTEGER NOT NULL DEFAULT 0,
   created_at  INTEGER NOT NULL
 );
 
@@ -107,6 +110,12 @@ export const openDb = (path: string): Database => {
     } catch {
       // column already exists (fresh DB created by SCHEMA above) — no-op
     }
+  }
+  // Add-only migration for key stores created before document input (ADR-0005). Checked
+  // by name, not by swallowing ALTER errors: a failed ALTER here must stop the process.
+  const keyCols = db.query<{ name: string }, []>("PRAGMA table_info(gateway_keys)").all()
+  if (!keyCols.some((c) => c.name === "document_input")) {
+    db.exec("ALTER TABLE gateway_keys ADD COLUMN document_input INTEGER NOT NULL DEFAULT 0")
   }
   return db
 }

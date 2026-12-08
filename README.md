@@ -123,6 +123,11 @@ curl -s localhost:8787/v1/chat/completions \
 / `agw:auto` to route by the synced policy — the top-ranked route serves, the
 rest of the ranking rides along as Bifrost fallbacks. Optional headers:
 `x-agw-run-id` scopes the per-run cost breaker; `traceparent` joins your trace.
+`x-agw-input: document` marks the user turn as a document to process (a
+transcript for extraction). For a key the operator allowed with
+`agw key document-input <keyId> on`, an injection match is then tagged
+(`x-agw-guard-flags` on the response, ledger, `GuardFlag` evidence) instead of
+blocked. See [ADR-0005](docs/adr/0005-document-input-guard-tags.md).
 
 **Production hardening:** create per-tenant Bifrost virtual keys (budgets +
 rate limits at the data plane too), vault them with

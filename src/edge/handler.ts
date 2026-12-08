@@ -276,13 +276,46 @@ export const makeChatHandler = (deps: HotDeps): ((req: Request) => Promise<Respo
     }
 
     // ── inline guard (vendored AgenticMind; sub-ms) ──
-    const guarded = guardRequest(chat.messages, cfg.guardMaxChars)
+    // `x-agw-input: document` says the user turn is a document handed over as data
+    // (ADR-0005). It relaxes block → tag only when the KEY carries that right; from
+    // any other key the header is ignored and the guard blocks as usual.
+    const inputClass = req.headers.get("x-agw-input")
+    if (inputClass !== null && inputClass !== "document") {
+      return errorResponse(400, "invalid_input_class", 'x-agw-input accepts only "document"', requestId)
+    }
+    const declaredDocument = inputClass === "document"
+    const documentInput = declaredDocument && principal.value.documentInput
+    const guarded = guardRequest(chat.messages, cfg.guardMaxChars, { document: documentInput })
     if (!guarded.verdict.ok) {
       return deny(400, "guard_blocked", guarded.verdict.reason ?? "blocked by guard", "denied_guard", {
-        guardTags: guarded.verdict.tags,
+        guardTags:
+          declaredDocument && !documentInput
+            ? [...guarded.verdict.tags, "input:document_not_allowed"]
+            : guarded.verdict.tags,
         event: "GuardBlock",
       })
     }
+    if (guarded.flags.length > 0) {
+      deps.evidence.emit({
+        event: "GuardFlag",
+        session_id: runId ?? requestId,
+        tool: "chat.completions",
+        decision: "flag",
+        tenant_id: tenantId,
+        input_hash: inputHash,
+        reason: "document_input",
+        tags: guarded.flags,
+      })
+    }
+    // Allow-path ledger/evidence tags: what fired without blocking, the declared
+    // input class, then PII kinds. The response repeats the flags to the caller.
+    const allowTags = (piiKinds: readonly string[]): string[] => [
+      ...guarded.flags,
+      ...(documentInput ? ["input:document"] : []),
+      ...piiKinds.map((k) => `pii:${k}`),
+    ]
+    const flagHeaders: Record<string, string> =
+      guarded.flags.length > 0 ? { "x-agw-guard-flags": guarded.flags.join(",") } : {}
 
     // ── budgets: tenant + run ceilings, fail-closed circuit breaker ──
     const budget = checkBudgets(db, tenantId, runId, cfg.runLimitUsd)
@@ -359,7 +392,7 @@ export const makeChatHandler = (deps: HotDeps): ((req: Request) => Promise<Respo
           taskClass: decision.taskClass,
           route: routeUsed,
           outcome: facts.outcome,
-          guardTags: facts.piiKinds.map((k) => `pii:${k}`),
+          guardTags: allowTags(facts.piiKinds),
           protectedPathFlag: facts.protectedFlagged,
           cacheHit: facts.cacheHit,
           inputTokens: inTok,
@@ -386,7 +419,7 @@ export const makeChatHandler = (deps: HotDeps): ((req: Request) => Promise<Respo
           ...(costUsdValue === null ? {} : { cost_usd: costUsdValue }),
           cache_hit: facts.cacheHit,
           ...(cacheSavings === null ? {} : { cache_savings_ratio: cacheSavings }),
-          tags: facts.piiKinds.map((k) => `pii:${k}`),
+          tags: allowTags(facts.piiKinds),
         } as Parameters<EvidenceEmitter["emit"]>[0])
         if (facts.protectedFlagged) {
           deps.evidence.emit({
@@ -503,6 +536,7 @@ export const makeChatHandler = (deps: HotDeps): ((req: Request) => Promise<Respo
             "x-agw-request-id": requestId,
             "x-agw-route": decision.model,
             "x-agw-cache": "hit",
+            ...flagHeaders,
           },
         })
       }
@@ -609,7 +643,12 @@ export const makeChatHandler = (deps: HotDeps): ((req: Request) => Promise<Respo
         })
         return new Response(null, {
           status: upstream.status,
-          headers: { "x-agw-request-id": requestId, "x-agw-route": decision.model, "x-agw-cache": "miss" },
+          headers: {
+            "x-agw-request-id": requestId,
+            "x-agw-route": decision.model,
+            "x-agw-cache": "miss",
+            ...flagHeaders,
+          },
         })
       }
       const reader = upstream.body.getReader()
@@ -662,6 +701,7 @@ export const makeChatHandler = (deps: HotDeps): ((req: Request) => Promise<Respo
           "x-agw-request-id": requestId,
           "x-agw-route": decision.model,
           "x-agw-cache": "miss",
+          ...flagHeaders,
         },
       })
     }
@@ -741,6 +781,7 @@ export const makeChatHandler = (deps: HotDeps): ((req: Request) => Promise<Respo
         "x-agw-request-id": requestId,
         "x-agw-route": routeUsed,
         "x-agw-cache": "miss",
+        ...flagHeaders,
       },
     })
   }

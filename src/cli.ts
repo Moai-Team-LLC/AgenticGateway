@@ -20,7 +20,14 @@ import { openDb } from "./kernel/db"
 import { loadPolicy, savePolicy } from "./routing/policy"
 import { buildPolicyFromAplExport } from "./routing/sync"
 import { startServer } from "./edge/server"
-import { createTenant, findTenantByName, issueKey, revokeKey, setUpstreamSecret } from "./vault/vault"
+import {
+  createTenant,
+  findTenantByName,
+  issueKey,
+  revokeKey,
+  setKeyDocumentInput,
+  setUpstreamSecret,
+} from "./vault/vault"
 
 const cfgOrDie = (): Config => {
   const cfg = loadConfig()
@@ -149,6 +156,19 @@ key.command("revoke <keyId>").action(async (keyId: string) => {
   await audit(cfg, "cli.key.revoke", keyId)
   console.log("key revoked")
 })
+
+key
+  .command("document-input <keyId> <state>")
+  .description("on: the key may mark a user turn as a document (guard tags injection, does not block); off: withdraw")
+  .action(async (keyId: string, state: string) => {
+    if (state !== "on" && state !== "off") die('state must be "on" or "off"')
+    const cfg = cfgOrDie()
+    const db = openDb(cfg.dbPath)
+    const res = setKeyDocumentInput(db, keyId, state === "on")
+    if (res.isErr()) die(res.error)
+    await audit(cfg, "cli.key.document_input", `${keyId}:${state}`)
+    console.log(`document input ${state === "on" ? "allowed" : "withdrawn"}`)
+  })
 
 key.command("unthrottle <keyId>").action(async (keyId: string) => {
   const cfg = cfgOrDie()
