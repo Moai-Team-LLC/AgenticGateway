@@ -49,6 +49,18 @@ export interface GuardOutcome {
   verdict: GuardVerdict
   /** PII kinds present in the new user turn (evidence tags — never the matches). */
   piiKinds: string[]
+  /** Checks that fired without blocking — only on document input (ADR-0005). */
+  flags: string[]
+}
+
+export interface GuardOptions {
+  /**
+   * The user turn is a document handed over as data (a meeting transcript to
+   * extract from), and the caller's key is allowed to say so. An injection
+   * pattern is then a property of the document, not an order from the caller:
+   * it is tagged, not blocked. Over-length still blocks.
+   */
+  document?: boolean
 }
 
 /**
@@ -59,11 +71,19 @@ export interface GuardOutcome {
  * own prompt and prior model output, not the untrusted surface this gate
  * exists for. Fail-closed on the new turn.
  */
-export const guardRequest = (messages: readonly ChatMessage[], maxChars: number): GuardOutcome => {
+export const guardRequest = (
+  messages: readonly ChatMessage[],
+  maxChars: number,
+  opts: GuardOptions = {},
+): GuardOutcome => {
   const userText = latestUserText(messages)
   const verdict = guardInput(userText, { maxChars })
   const piiKinds = [...new Set(findPii(userText).map((p) => p.kind))]
-  return { verdict, piiKinds }
+  const injectionOnly = !verdict.ok && verdict.tags.length === 1 && verdict.tags[0] === "injection"
+  if (opts.document === true && injectionOnly) {
+    return { verdict: { ok: true, tags: [] }, piiKinds, flags: ["injection"] }
+  }
+  return { verdict, piiKinds, flags: [] }
 }
 
 /** Output-side check (non-streaming): did the completion leak the system prompt? */

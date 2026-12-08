@@ -53,6 +53,15 @@ export const revokeKey = (db: Database, keyId: string): Result<void, string> => 
 }
 
 /**
+ * Allows (or withdraws) a key's right to declare document input (ADR-0005). The
+ * right lives on the key, server-side: a header alone never relaxes the guard.
+ */
+export const setKeyDocumentInput = (db: Database, keyId: string, allowed: boolean): Result<void, string> => {
+  const res = db.query("UPDATE gateway_keys SET document_input = ? WHERE id = ?").run(allowed ? 1 : 0, keyId)
+  return res.changes === 0 ? err("unknown key id") : ok(undefined)
+}
+
+/**
  * Stores (or rotates) the tenant's upstream credential. The previous active
  * row is retired but kept for audit; `rotated_from` links the chain.
  */

@@ -19,6 +19,7 @@ export interface EvidenceEvent {
   event:
     | "GatewayRequest"
     | "GuardBlock"
+    | "GuardFlag"
     | "OutputLeak"
     | "ProtectedPathFlag"
     | "SpendAnomaly"
